@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">COURTSIDE</string>
+    <string name="widget_name">COURTSIDE • NBA SCORES</string>
+    <string name="widget_description">Shows your chosen NBA team\'s live score or next scheduled game after 3:00 PM Philippine Time (PHT).</string>
+</resources>
