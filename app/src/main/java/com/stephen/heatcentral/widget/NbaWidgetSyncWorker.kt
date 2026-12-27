@@ -1,8 +1,11 @@
 package com.stephen.heatcentral.widget
 
 import android.content.Context
+import android.os.PowerManager
 import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.state.updateAppWidgetState
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -32,6 +35,11 @@ class NbaWidgetSyncWorker(
         val isDailyCutoffWork = inputData.getBoolean(KEY_DAILY_CUTOFF_WORK, false)
         val isLivePollWork = inputData.getBoolean(KEY_LIVE_POLL_WORK, false)
         val isTipOffWakeWork = inputData.getBoolean(KEY_TIPOFF_WAKE_WORK, false)
+        val isCountdownRedrawWork = inputData.getBoolean(KEY_COUNTDOWN_REDRAW_WORK, false)
+        val liveErrorStreak = inputData.getInt(KEY_LIVE_ERROR_STREAK, 0)
+        if (isCountdownRedrawWork) {
+            return handleLocalCountdownRedraw()
+        }
         val nowMs = System.currentTimeMillis()
         val lastSyncMs = WidgetPreferences.getLastSyncEpochMs(applicationContext)
 
@@ -65,8 +73,12 @@ class NbaWidgetSyncWorker(
         }
 
         if (state is WidgetDisplayState.Error && hasGlanceWidgets) {
-            if (isLivePollWork) {
-                scheduleLiveFollowUpSync(applicationContext, replaceExisting = false)
+            if (isLivePollWork && liveErrorStreak < MAX_LIVE_ERROR_STREAK) {
+                scheduleLiveFollowUpSync(
+                    applicationContext,
+                    replaceExisting = false,
+                    errorStreak = liveErrorStreak + 1,
+                )
             }
         } else if (hasGlanceWidgets) {
             when {
@@ -74,12 +86,33 @@ class NbaWidgetSyncWorker(
                     scheduleLiveFollowUpSync(
                         applicationContext,
                         replaceExisting = !isLivePollWork,
+                        errorStreak = 0,
                     )
+                    cancelCountdownRedraw(applicationContext)
                     if (!isTipOffWakeWork) cancelTipOffWakeSync(applicationContext)
+                }
+
+                state is WidgetDisplayState.NextScheduledGame -> {
+                    if (!isLivePollWork) cancelLiveFollowUpSync(applicationContext)
+                    scheduleCountdownRedraw(
+                        applicationContext,
+                        state.game.startTime,
+                        replaceExisting = true,
+                    )
+                    if (outcome.nextTipOffInstant != null) {
+                        scheduleTipOffWakeSync(
+                            applicationContext,
+                            outcome.nextTipOffInstant,
+                            replaceExisting = !isTipOffWakeWork,
+                        )
+                    } else if (!isTipOffWakeWork) {
+                        cancelTipOffWakeSync(applicationContext)
+                    }
                 }
 
                 outcome.nextTipOffInstant != null -> {
                     if (!isLivePollWork) cancelLiveFollowUpSync(applicationContext)
+                    cancelCountdownRedraw(applicationContext)
                     scheduleTipOffWakeSync(
                         applicationContext,
                         outcome.nextTipOffInstant,
@@ -89,11 +122,13 @@ class NbaWidgetSyncWorker(
 
                 else -> {
                     if (!isLivePollWork) cancelLiveFollowUpSync(applicationContext)
+                    cancelCountdownRedraw(applicationContext)
                     if (!isTipOffWakeWork) cancelTipOffWakeSync(applicationContext)
                 }
             }
         } else {
             if (!isLivePollWork) cancelLiveFollowUpSync(applicationContext)
+            cancelCountdownRedraw(applicationContext)
             if (!isTipOffWakeWork) cancelTipOffWakeSync(applicationContext)
         }
 
@@ -108,19 +143,60 @@ class NbaWidgetSyncWorker(
         return if (shouldRetry) Result.retry() else Result.success()
     }
 
+    /**
+     * Local no-network redraw to keep the Next Game countdown reasonably fresh without polling ESPN.
+     */
+    private suspend fun handleLocalCountdownRedraw(): Result {
+        val manager = GlanceAppWidgetManager(applicationContext)
+        val glanceIds = manager.getGlanceIds(NbaScoreWidget::class.java)
+        if (glanceIds.isEmpty()) return Result.success()
+
+        val fallbackTeam = WidgetPreferences.getSelectedTeam(applicationContext)
+        val widget = NbaScoreWidget()
+        var nextTipOff: Instant? = null
+        val now = Instant.now()
+
+        for (glanceId in glanceIds) {
+            val prefs = runCatching {
+                getAppWidgetState(applicationContext, PreferencesGlanceStateDefinition, glanceId)
+            }.getOrNull() ?: continue
+            val state = WidgetPreferences.readDisplayState(prefs, fallbackTeam)
+            if (state is WidgetDisplayState.NextScheduledGame && state.game.startTime.isAfter(now)) {
+                widget.update(applicationContext, glanceId)
+                nextTipOff = nextTipOff?.let { minOf(it, state.game.startTime) } ?: state.game.startTime
+            }
+        }
+
+        if (nextTipOff != null) {
+            scheduleCountdownRedraw(
+                applicationContext,
+                nextTipOff,
+                replaceExisting = false,
+            )
+        }
+        return Result.success()
+    }
+
     companion object {
         private const val PERIODIC_WORK_NAME = "nba_widget_periodic_sync"
         private const val IMMEDIATE_WORK_NAME = "nba_widget_immediate_sync"
         private const val LIVE_POLL_WORK_NAME = "nba_widget_live_poll_sync"
         private const val TIPOFF_WAKE_WORK_NAME = "nba_widget_tipoff_wake_sync"
         private const val DAILY_CUTOFF_WORK_NAME = "nba_widget_daily_cutoff_sync"
+        private const val NEXT_GAME_COUNTDOWN_WORK_NAME = "nba_widget_next_countdown_redraw"
         private const val KEY_FORCE_REFRESH = "force_refresh"
         private const val KEY_DAILY_CUTOFF_WORK = "daily_cutoff_work"
         private const val KEY_LIVE_POLL_WORK = "live_poll_work"
         private const val KEY_TIPOFF_WAKE_WORK = "tipoff_wake_work"
+        private const val KEY_COUNTDOWN_REDRAW_WORK = "countdown_redraw_work"
+        private const val KEY_LIVE_ERROR_STREAK = "live_error_streak"
 
         private const val AUTO_SYNC_COOLDOWN_MS = 30_000L
-        private const val LIVE_POLL_INTERVAL_SECONDS = 90L
+        /** Fast live poll interval when the screen is on (30-60s target window). */
+        const val LIVE_POLL_INTERVAL_SECONDS = 45L
+        /** Relaxed live poll interval while the screen is off to save battery. */
+        const val LIVE_POLL_SCREEN_OFF_INTERVAL_SECONDS = 180L
+        private const val MAX_LIVE_ERROR_STREAK = 5
         private const val MAX_TIPOFF_SCHEDULE_HOURS = 24L
 
         private val networkConstraints = Constraints.Builder()
@@ -268,14 +344,27 @@ class NbaWidgetSyncWorker(
             )
         }
 
-        fun scheduleLiveFollowUpSync(context: Context, replaceExisting: Boolean = true) {
+        fun scheduleLiveFollowUpSync(
+            context: Context,
+            replaceExisting: Boolean = true,
+            errorStreak: Int = 0,
+        ) {
+            val isScreenOn = runCatching {
+                context.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+            }.getOrDefault(true)
+            val delaySeconds = if (isScreenOn) {
+                LIVE_POLL_INTERVAL_SECONDS
+            } else {
+                LIVE_POLL_SCREEN_OFF_INTERVAL_SECONDS
+            }
             val followUp = OneTimeWorkRequestBuilder<NbaWidgetSyncWorker>()
-                .setInitialDelay(LIVE_POLL_INTERVAL_SECONDS, TimeUnit.SECONDS)
+                .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
                 .setConstraints(networkConstraints)
                 .setInputData(
                     workDataOf(
                         KEY_FORCE_REFRESH to true,
                         KEY_LIVE_POLL_WORK to true,
+                        KEY_LIVE_ERROR_STREAK to errorStreak,
                     ),
                 )
                 .build()
@@ -314,6 +403,43 @@ class NbaWidgetSyncWorker(
             )
         }
 
+        fun nextCountdownRefreshDelayMinutes(startTime: Instant, now: Instant = Instant.now()): Long {
+            val minutesUntil = Duration.between(now, startTime).toMinutes()
+            return when {
+                minutesUntil <= 15L -> 3L
+                minutesUntil <= 60L -> 5L
+                minutesUntil <= 120L -> 10L
+                minutesUntil <= 24L * 60L -> 15L
+                else -> 30L
+            }
+        }
+
+        fun scheduleCountdownRedraw(
+            context: Context,
+            startTime: Instant,
+            replaceExisting: Boolean = true,
+        ) {
+            val now = Instant.now()
+            if (!startTime.isAfter(now)) {
+                if (replaceExisting) cancelCountdownRedraw(context)
+                return
+            }
+            val delayMinutes = nextCountdownRefreshDelayMinutes(startTime, now)
+            val redraw = OneTimeWorkRequestBuilder<NbaWidgetSyncWorker>()
+                .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+                .setInputData(workDataOf(KEY_COUNTDOWN_REDRAW_WORK to true))
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                NEXT_GAME_COUNTDOWN_WORK_NAME,
+                if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE,
+                redraw,
+            )
+        }
+
+        fun cancelCountdownRedraw(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(NEXT_GAME_COUNTDOWN_WORK_NAME)
+        }
+
         fun cancelLiveFollowUpSync(context: Context) {
             WorkManager.getInstance(context).cancelUniqueWork(LIVE_POLL_WORK_NAME)
         }
@@ -329,6 +455,7 @@ class NbaWidgetSyncWorker(
             wm.cancelUniqueWork(LIVE_POLL_WORK_NAME)
             wm.cancelUniqueWork(TIPOFF_WAKE_WORK_NAME)
             wm.cancelUniqueWork(DAILY_CUTOFF_WORK_NAME)
+            wm.cancelUniqueWork(NEXT_GAME_COUNTDOWN_WORK_NAME)
         }
     }
 }

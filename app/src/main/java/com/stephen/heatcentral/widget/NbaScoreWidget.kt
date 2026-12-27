@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.Dp
@@ -23,6 +24,7 @@ import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
@@ -100,7 +102,7 @@ class RefreshWidgetAction : ActionCallback {
 
 class NbaScoreWidget : GlanceAppWidget() {
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
-    override val sizeMode: SizeMode = SizeMode.Responsive(RESPONSIVE_BUCKETS)
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val fallbackTeam = WidgetPreferences.getSelectedTeam(context)
@@ -121,8 +123,14 @@ class NbaScoreWidget : GlanceAppWidget() {
             intensity = initialStyle.glassIntensity,
         )
 
+        val widgetSizes = runCatching {
+            GlanceAppWidgetManager(context).getAppWidgetSizes(id)
+        }.getOrDefault(emptyList())
+        val liveDistinctBitmaps = maxOf(1, widgetSizes.size)
+        val totalCapBytes = calculateWidgetMemoryCapBytes(context)
+
         // Decode shared glassmorphism background and team logos ONCE before provideContent so
-        // RemoteViews deduplicates them across all SizeMode.Responsive buckets.
+        // RemoteViews deduplicates them across all non-live sizes.
         val sharedGlassBg = GlassBackgroundRenderer.renderBackground(
             context = context,
             palette = initialPalette,
@@ -136,26 +144,180 @@ class NbaScoreWidget : GlanceAppWidget() {
         provideContent {
             val prefs = currentState<Preferences>()
             // Read KEY_REVISION so Glance reliably recomposes on every background update.
-            @Suppress("UNUSED_VARIABLE")
             val revision = prefs[WidgetPreferences.KEY_REVISION] ?: 0
             val state = WidgetPreferences.readDisplayState(prefs, fallbackTeam)
             val styleConfig = WidgetPreferences.readStyleConfig(prefs, fallbackStyle)
-            val palette = WidgetThemeResolver.resolve(
+            val palette = WidgetThemeResolver.resolveForWidget(
                 preset = styleConfig.themePreset,
                 team = state.team,
                 intensity = styleConfig.glassIntensity,
             )
             val size = LocalSize.current
             GlanceTheme {
-                WidgetCard(
-                    state = state,
-                    palette = palette,
-                    glassBg = sharedGlassBg,
-                    logos = logoBitmaps,
-                    size = size,
-                )
+                when (state) {
+                    is WidgetDisplayState.LiveGame -> {
+                        val liveKey = remember(revision, state, size) {
+                            buildScoreboardCacheKey(
+                                prefix = "live",
+                                revision = revision,
+                                game = state.game,
+                                isWin = null,
+                                scorer = state.bestPerformer,
+                                nextGame = state.nextGame,
+                                size = size,
+                            )
+                        }
+                        val scoreboardBitmap = remember(liveKey) {
+                            val (awayLogo, homeLogo) = resolveMatchLogos(context, logoBitmaps, state.game)
+                            BitmapScoreboard.renderLiveScoreboard(
+                                context = context,
+                                game = state.game,
+                                selectedTeamId = state.team.id,
+                                bestPerformer = state.bestPerformer,
+                                nextGame = state.nextGame,
+                                awayLogo = awayLogo,
+                                homeLogo = homeLogo,
+                                widthDp = size.width.value,
+                                heightDp = size.height.value,
+                                maxBytesCap = totalCapBytes / liveDistinctBitmaps,
+                            )
+                        }
+                        ScoreboardBitmapWidgetCard(
+                            scoreboardBitmap = scoreboardBitmap,
+                            contentDescription = "${state.game.awayAbbreviation} ${state.game.awayScore} at ${state.game.homeAbbreviation} ${state.game.homeScore}, ${PhtScheduleFormatter.formatLiveClockCompact(state.game)}",
+                            size = size,
+                        )
+                    }
+
+                    is WidgetDisplayState.RecentFinalGame -> {
+                        val finalKey = remember(revision, state, size) {
+                            buildScoreboardCacheKey(
+                                prefix = "final",
+                                revision = revision,
+                                game = state.game,
+                                isWin = state.isWin,
+                                scorer = state.bestPerformer,
+                                nextGame = state.nextGame,
+                                size = size,
+                            )
+                        }
+                        val scoreboardBitmap = remember(finalKey) {
+                            val (awayLogo, homeLogo) = resolveMatchLogos(context, logoBitmaps, state.game)
+                            BitmapScoreboard.renderFinalScoreboard(
+                                context = context,
+                                game = state.game,
+                                selectedTeamId = state.team.id,
+                                isWin = state.isWin,
+                                bestPerformer = state.bestPerformer,
+                                nextGame = state.nextGame,
+                                awayLogo = awayLogo,
+                                homeLogo = homeLogo,
+                                widthDp = size.width.value,
+                                heightDp = size.height.value,
+                                maxBytesCap = totalCapBytes / liveDistinctBitmaps,
+                            )
+                        }
+                        ScoreboardBitmapWidgetCard(
+                            scoreboardBitmap = scoreboardBitmap,
+                            contentDescription = "Final: ${state.game.awayAbbreviation} ${state.game.awayScore} at ${state.game.homeAbbreviation} ${state.game.homeScore}",
+                            size = size,
+                        )
+                    }
+
+                    is WidgetDisplayState.NextScheduledGame -> {
+                        val now = Instant.now()
+                        val currentMinute = now.epochSecond / 60L
+                        val nextKey = remember(revision, state.game, currentMinute, size) {
+                            buildString {
+                                append("next|").append(revision).append('|')
+                                append(state.game.id).append('|')
+                                append(state.game.startTime.toEpochMilli()).append('|')
+                                append(state.game.awayRecord).append('|').append(state.game.homeRecord).append('|')
+                                append(state.game.awayConferencePlace).append('|').append(state.game.homeConferencePlace).append('|')
+                                append(state.game.venue).append('|')
+                                append(currentMinute).append('|')
+                                append(size.width.value.toInt()).append('x').append(size.height.value.toInt())
+                            }
+                        }
+                        val nextBitmap = remember(nextKey) {
+                            val (awayLogo, homeLogo) = resolveMatchLogos(context, logoBitmaps, state.game)
+                            BitmapScoreboard.renderNextGameScoreboard(
+                                context = context,
+                                game = state.game,
+                                now = now,
+                                awayLogo = awayLogo,
+                                homeLogo = homeLogo,
+                                widthDp = size.width.value,
+                                heightDp = size.height.value,
+                                maxBytesCap = totalCapBytes / liveDistinctBitmaps,
+                            )
+                        }
+                        ScoreboardBitmapWidgetCard(
+                            scoreboardBitmap = nextBitmap,
+                            contentDescription = "Next game: ${state.game.awayName} at ${state.game.homeName}, ${PhtScheduleFormatter.formatGameTimePht(state.game.startTime, now)}",
+                            size = size,
+                        )
+                    }
+
+                    else -> {
+                        WidgetCard(
+                            state = state,
+                            palette = palette,
+                            glassBg = sharedGlassBg,
+                            logos = logoBitmaps,
+                            size = size,
+                        )
+                    }
+                }
             }
         }
+    }
+
+    private fun resolveMatchLogos(
+        context: Context,
+        preloaded: Map<String, Bitmap>,
+        game: NbaGame,
+    ): Pair<Bitmap?, Bitmap?> {
+        val awayLogo = preloaded[game.awayTeamId]
+            ?: TeamLogoCache.getCachedLogoSync(
+                context = context,
+                teamId = game.awayTeamId,
+                targetSizeDp = LOGO_TARGET_DP,
+                distinctImageCount = DISTINCT_BITMAP_COUNT,
+            )
+        val homeLogo = preloaded[game.homeTeamId]
+            ?: TeamLogoCache.getCachedLogoSync(
+                context = context,
+                teamId = game.homeTeamId,
+                targetSizeDp = LOGO_TARGET_DP,
+                distinctImageCount = DISTINCT_BITMAP_COUNT,
+            )
+        return awayLogo to homeLogo
+    }
+
+    private fun buildScoreboardCacheKey(
+        prefix: String,
+        revision: Int,
+        game: NbaGame,
+        isWin: Boolean?,
+        scorer: BestPerformer?,
+        nextGame: NbaGame?,
+        size: DpSize,
+    ): String = buildString {
+        append(prefix).append('|').append(revision).append('|')
+        append(game.id).append('|')
+        append(game.awayScore).append('-').append(game.homeScore).append('|')
+        append(game.statusText).append('|')
+        append(game.period).append('|')
+        append(game.displayClock).append('|')
+        append(isWin).append('|')
+        append(game.awayQuarterScores.joinToString(",")).append('|')
+        append(game.homeQuarterScores.joinToString(",")).append('|')
+        append(game.awayRecord).append('|').append(game.homeRecord).append('|')
+        append(game.awayConferencePlace).append('|').append(game.homeConferencePlace).append('|')
+        append(scorer?.let { "${it.shortName}:${it.points}:${it.rebounds}:${it.assists}" }.orEmpty()).append('|')
+        append(nextGame?.id.orEmpty()).append('|')
+        append(size.width.value.toInt()).append('x').append(size.height.value.toInt())
     }
 
     private suspend fun loadLogosForState(
@@ -217,17 +379,60 @@ class NbaScoreWidget : GlanceAppWidget() {
 
     companion object {
         private const val DISTINCT_BITMAP_COUNT = 3 // 1 shared glass background + 2 team logos
-        private const val LOGO_TARGET_DP = 52
+        private const val LOGO_TARGET_DP = 64
+    }
+}
 
-        private val SMALL_BUCKET = DpSize(180.dp, 110.dp)
-        private val MEDIUM_BUCKET = DpSize(280.dp, 150.dp)
-        private val LARGE_BUCKET = DpSize(340.dp, 210.dp)
+@Composable
+private fun ScoreboardBitmapWidgetCard(
+    scoreboardBitmap: Bitmap,
+    contentDescription: String,
+    size: DpSize,
+) {
+    val wDp = size.width.value.coerceAtLeast(160f)
+    val hDp = size.height.value.coerceAtLeast(100f)
+    val btnSizeDp = BitmapScoreboardMetrics.refreshButtonSizeDp(wDp, hDp)
+    val endPadDp = BitmapScoreboardMetrics.refreshButtonEndPaddingDp(wDp, hDp)
+    val topPadDp = BitmapScoreboardMetrics.refreshButtonTopPaddingDp(wDp, hDp)
 
-        private val RESPONSIVE_BUCKETS = setOf(
-            SMALL_BUCKET,
-            MEDIUM_BUCKET,
-            LARGE_BUCKET,
+    Box(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .widgetCornerRadius(),
+    ) {
+        Image(
+            provider = ImageProvider(scoreboardBitmap),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.FillBounds,
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .widgetCornerRadius()
+                .clickable(actionStartActivity<MainActivity>()),
         )
+
+        // Native Glance refresh button overlay aligned above the home team logo.
+        Box(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .padding(top = topPadDp.dp, end = endPadDp.dp),
+            contentAlignment = Alignment.TopEnd,
+        ) {
+            Box(
+                modifier = GlanceModifier
+                    .size(btnSizeDp.dp)
+                    .cornerRadius((btnSizeDp / 2f).dp)
+                    .background(ColorProvider(day = Color(0x802C2C2C), night = Color(0x802C2C2C)))
+                    .clickable(actionRunCallback<RefreshWidgetAction>()),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    provider = ImageProvider(R.drawable.ic_refresh),
+                    contentDescription = "Refresh score",
+                    colorFilter = ColorFilter.tint(solidColor(0xFFEAEAEAL)),
+                    modifier = GlanceModifier.size((btnSizeDp * 0.56f).dp),
+                )
+            }
+        }
     }
 }
 

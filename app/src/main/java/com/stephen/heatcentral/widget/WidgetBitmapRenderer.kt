@@ -103,6 +103,30 @@ object TeamLogoCache {
         decoded
     }
 
+    /**
+     * Reads an already-cached logo bitmap synchronously (memory LRU or local disk only, zero network).
+     */
+    fun getCachedLogoSync(
+        context: Context,
+        teamId: String,
+        targetSizeDp: Int = 64,
+        distinctImageCount: Int = 3,
+    ): Bitmap? {
+        if (teamId.isBlank()) return null
+        val cacheKey = "${teamId}_$targetSizeDp"
+        memoryCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
+        val file = logoFile(context, teamId)
+        if (!file.exists() || file.length() < 100L) return null
+        val decoded = decodeDownsampledLogo(
+            context = context,
+            sourceFile = file,
+            targetSizeDp = targetSizeDp,
+            distinctImageCount = distinctImageCount,
+        ) ?: return null
+        memoryCache.put(cacheKey, decoded)
+        return decoded
+    }
+
     private fun downloadLogoToFile(urlString: String, target: File) {
         var connection: HttpURLConnection? = null
         val tmpFile = File(target.parentFile, "${target.name}.tmp")

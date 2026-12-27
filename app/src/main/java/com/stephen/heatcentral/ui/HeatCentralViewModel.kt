@@ -190,16 +190,29 @@ class HeatCentralViewModel(application: Application) : AndroidViewModel(applicat
             if (result !is WidgetDisplayState.Error) when {
                 result is WidgetDisplayState.LiveGame -> {
                     NbaWidgetSyncWorker.scheduleLiveFollowUpSync(app)
+                    NbaWidgetSyncWorker.cancelCountdownRedraw(app)
                     NbaWidgetSyncWorker.cancelTipOffWakeSync(app)
+                }
+
+                result is WidgetDisplayState.NextScheduledGame -> {
+                    NbaWidgetSyncWorker.cancelLiveFollowUpSync(app)
+                    NbaWidgetSyncWorker.scheduleCountdownRedraw(app, result.game.startTime)
+                    if (outcome.nextTipOffInstant != null) {
+                        NbaWidgetSyncWorker.scheduleTipOffWakeSync(app, outcome.nextTipOffInstant)
+                    } else {
+                        NbaWidgetSyncWorker.cancelTipOffWakeSync(app)
+                    }
                 }
 
                 outcome.nextTipOffInstant != null -> {
                     NbaWidgetSyncWorker.cancelLiveFollowUpSync(app)
+                    NbaWidgetSyncWorker.cancelCountdownRedraw(app)
                     NbaWidgetSyncWorker.scheduleTipOffWakeSync(app, outcome.nextTipOffInstant)
                 }
 
                 else -> {
                     NbaWidgetSyncWorker.cancelLiveFollowUpSync(app)
+                    NbaWidgetSyncWorker.cancelCountdownRedraw(app)
                     NbaWidgetSyncWorker.cancelTipOffWakeSync(app)
                 }
             }

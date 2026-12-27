@@ -131,6 +131,17 @@ object WidgetThemeResolver {
     private const val SURFACE = 0xFF222222L
     private const val WHITE = 0xFFFFFFFFL
 
+    fun resolveForWidget(
+        preset: WidgetThemePreset,
+        team: NbaTeam,
+        intensity: GlassIntensity = GlassIntensity.BALANCED,
+    ): ResolvedWidgetPalette = resolve(preset, team, intensity).let { palette ->
+        palette.copy(
+            glassSurface = withAlpha(palette.glassSurface, 0.5f),
+            glassSurfaceStrong = withAlpha(palette.glassSurfaceStrong, 0.5f),
+        )
+    }
+
     fun resolve(
         preset: WidgetThemePreset,
         team: NbaTeam,

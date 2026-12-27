@@ -91,6 +91,8 @@ data class NbaGame(
     val awayQuarterScores: List<String> = emptyList(),
     val homeConferencePlace: Int? = null,
     val awayConferencePlace: Int? = null,
+    val homeAccentColorHex: String = "",
+    val awayAccentColorHex: String = "",
 ) {
     fun involves(teamId: String): Boolean = (homeTeamId == teamId) || (awayTeamId == teamId)
 
@@ -111,6 +113,62 @@ data class NbaGame(
 }
 
 fun formatMatchTeamRecord(record: String): String = record.ifBlank { "W-L —" }
+
+/**
+ * Formats a W-L record for the live scoreboard card, e.g. "20-11" -> "20 - 11".
+ */
+fun formatScoreboardRecord(record: String): String {
+    val trimmed = record.trim()
+    if (trimmed.isBlank()) return "— - —"
+    val parts = trimmed.split("-").map { it.trim() }
+    return if (parts.size == 2 && parts[0].isNotEmpty() && parts[1].isNotEmpty()) {
+        "${parts[0]} - ${parts[1]}"
+    } else {
+        trimmed
+    }
+}
+
+/**
+ * Returns (uppercased player short name, stat line) for the live scoreboard card,
+ * e.g. ("J. TATUM", "30 pts 4 Rebs 9 ast").
+ */
+fun formatScoreboardTopScorer(performer: BestPerformer): Pair<String, String> {
+    val display = performer.shortName.ifBlank { performer.name }.trim().uppercase(Locale.US)
+    val stats = "${performer.points} pts ${performer.rebounds} Rebs ${performer.assists} ast"
+    return display to stats
+}
+
+/**
+ * Splits a team into two uppercase display lines for the Next Game scoreboard,
+ * e.g. ("MIAMI", "HEAT") or ("PORTLAND", "TRAIL BLAZERS").
+ */
+fun formatTeamNameTwoLines(teamId: String, fallbackName: String): Pair<String, String> {
+    val known = NbaTeams.findById(teamId)
+    if (known != null) {
+        return known.city.uppercase(Locale.US) to known.name.uppercase(Locale.US)
+    }
+    val parts = fallbackName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    return when {
+        parts.isEmpty() -> "" to ""
+        parts.size == 1 -> "" to parts[0].uppercase(Locale.US)
+        else -> parts.first().uppercase(Locale.US) to parts.drop(1).joinToString(" ").uppercase(Locale.US)
+    }
+}
+
+/**
+ * Formats the golden metadata line inside the Next Game info box,
+ * e.g. "in 15h 32m • Target Center".
+ */
+fun formatNextGameMetaLine(startTime: Instant, venue: String, now: Instant): String {
+    val rawCountdown = PhtScheduleFormatter.formatCountdown(startTime, now)
+    val countdown = if (rawCountdown.startsWith("In ")) {
+        "in " + rawCountdown.removePrefix("In ")
+    } else {
+        rawCountdown
+    }
+    val cleanVenue = venue.trim()
+    return if (cleanVenue.isNotEmpty()) "$countdown • $cleanVenue" else countdown
+}
 
 fun formatConferencePlace(teamId: String, conferencePlace: Int?): String {
     val conference = when (NbaTeams.findById(teamId)?.conference) {
@@ -140,6 +198,8 @@ sealed interface WidgetDisplayState {
         override val team: NbaTeam,
         val game: NbaGame,
         val updatedAt: Instant,
+        val bestPerformer: BestPerformer? = null,
+        val nextGame: NbaGame? = null,
     ) : WidgetDisplayState
 
     data class RecentFinalGame(
@@ -273,6 +333,57 @@ object PhtScheduleFormatter {
             return "$periodLabel • ${game.displayClock}"
         }
         return raw.ifEmpty { "LIVE" }
+    }
+
+    /**
+     * Compact live status label for the scoreboard center panel:
+     * e.g. "Q3 5:42", "HALF", "END Q1", "OT 2:10", "2OT 1:05", "END OT".
+     */
+    fun formatLiveClockCompact(game: NbaGame): String {
+        val raw = game.statusText.trim()
+        if (raw.contains("half", ignoreCase = true)) return "HALF"
+        if (raw.startsWith("end", ignoreCase = true)) {
+            val upper = raw.uppercase(Locale.US)
+            return when {
+                upper.contains("2ND OT") || upper.contains("2OT") -> "END 2OT"
+                upper.contains("3RD OT") || upper.contains("3OT") -> "END 3OT"
+                upper.contains("4TH OT") || upper.contains("4OT") -> "END 4OT"
+                upper.contains("OT") -> {
+                    val otMatch = Regex("""(\d+)\s*OT""").find(upper)
+                    if (otMatch != null) "END ${otMatch.groupValues[1]}OT" else "END OT"
+                }
+                upper.contains("1ST") || upper.contains("Q1") -> "END Q1"
+                upper.contains("2ND") || upper.contains("Q2") -> "END Q2"
+                upper.contains("3RD") || upper.contains("Q3") -> "END Q3"
+                upper.contains("4TH") || upper.contains("Q4") -> "END Q4"
+                game.period in 1..4 -> "END Q${game.period}"
+                game.period == 5 -> "END OT"
+                game.period >= 6 -> "END ${game.period - 4}OT"
+                else -> upper
+            }
+        }
+        if (game.period > 0) {
+            val periodLabel = when {
+                game.period <= 4 -> "Q${game.period}"
+                game.period == 5 -> "OT"
+                else -> "${game.period - 4}OT"
+            }
+            val clock = game.displayClock.trim()
+            return if (clock.isNotBlank()) "$periodLabel $clock" else periodLabel
+        }
+        return raw.ifEmpty { "LIVE" }.uppercase(Locale.US)
+    }
+
+    /**
+     * Formats the bottom next-game line, e.g. "NEXT VS CHA: Mon, Dec 28 - 7:00 am PHT".
+     */
+    fun formatNextGameBanner(nextGame: NbaGame, selectedTeamId: String): String {
+        val prefix = nextGame.opponentPrefix(selectedTeamId).uppercase(Locale.US)
+        val opp = nextGame.opponentAbbreviation(selectedTeamId).uppercase(Locale.US)
+        val gamePht = nextGame.startTime.atZone(MANILA_ZONE)
+        val datePart = gamePht.format(dateFormatter)
+        val timePart = gamePht.format(timeFormatter).lowercase(Locale.US)
+        return "NEXT $prefix $opp: $datePart - $timePart PHT"
     }
 
     fun formatFinalLabel(game: NbaGame): String {

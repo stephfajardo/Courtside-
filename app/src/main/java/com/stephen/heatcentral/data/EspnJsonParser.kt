@@ -65,6 +65,30 @@ object EspnJsonParser {
      * Indexes columns dynamically via `labels` so column order changes never break parsing.
      */
     fun parseBestPerformer(summaryJson: String, preferredTeamId: String): BestPerformer? {
+        return parseBoxscoreLeader(
+            summaryJson = summaryJson,
+            preferredTeamId = preferredTeamId,
+            rankByPoints = false,
+        )
+    }
+
+    /**
+     * Parses the current top scorer across both teams from ESPN's /summary?event={id} JSON.
+     * Returns null if no player has recorded any points, rebounds, or assists yet.
+     */
+    fun parseTopScorer(summaryJson: String, preferredTeamId: String): BestPerformer? {
+        return parseBoxscoreLeader(
+            summaryJson = summaryJson,
+            preferredTeamId = preferredTeamId,
+            rankByPoints = true,
+        )
+    }
+
+    private fun parseBoxscoreLeader(
+        summaryJson: String,
+        preferredTeamId: String,
+        rankByPoints: Boolean,
+    ): BestPerformer? {
         if (summaryJson.isBlank()) return null
         val root = JSONObject(summaryJson)
         val boxscore = root.optJSONObject("boxscore") ?: return null
@@ -129,14 +153,28 @@ object EspnJsonParser {
                     minutes = statAt("MIN"),
                 )
 
+                if (rankByPoints && candidate.points == 0 && candidate.rebounds == 0 && candidate.assists == 0) {
+                    continue
+                }
+
                 val currentBest = best
-                val isBetter = when {
-                    currentBest == null -> true
-                    candidate.impactScore > currentBest.impactScore + 0.001 -> true
-                    kotlin.math.abs(candidate.impactScore - currentBest.impactScore) <= 0.001 ->
-                        (candidate.teamId == preferredTeamId && currentBest.teamId != preferredTeamId) ||
-                            candidate.points > currentBest.points
-                    else -> false
+                val isBetter = if (rankByPoints) {
+                    when {
+                        currentBest == null -> true
+                        candidate.points != currentBest.points -> candidate.points > currentBest.points
+                        kotlin.math.abs(candidate.impactScore - currentBest.impactScore) > 0.001 ->
+                            candidate.impactScore > currentBest.impactScore
+                        else -> candidate.teamId == preferredTeamId && currentBest.teamId != preferredTeamId
+                    }
+                } else {
+                    when {
+                        currentBest == null -> true
+                        candidate.impactScore > currentBest.impactScore + 0.001 -> true
+                        kotlin.math.abs(candidate.impactScore - currentBest.impactScore) <= 0.001 ->
+                            (candidate.teamId == preferredTeamId && currentBest.teamId != preferredTeamId) ||
+                                candidate.points > currentBest.points
+                        else -> false
+                    }
                 }
                 if (isBetter) {
                     best = candidate
@@ -223,6 +261,8 @@ object EspnJsonParser {
             broadcast = broadcast,
             homeQuarterScores = home.quarterScores,
             awayQuarterScores = away.quarterScores,
+            homeAccentColorHex = home.accentColorHex,
+            awayAccentColorHex = away.accentColorHex,
         )
     }
 
@@ -242,6 +282,9 @@ object EspnJsonParser {
         val rawColor = teamObj.optString("color").trim().removePrefix("#")
         val colorHex = knownTeam?.primaryColorHex
             ?: if (rawColor.length == 6) "#$rawColor" else "#333842"
+        val rawAltColor = teamObj.optString("alternateColor").trim().removePrefix("#")
+        val accentColorHex = knownTeam?.secondaryColorHex
+            ?: if (rawAltColor.length == 6) "#$rawAltColor" else ""
 
         val logoFromJson = teamObj.optString("logo")
             .ifBlank {
@@ -273,6 +316,7 @@ object EspnJsonParser {
             logoUrl = logoUrl,
             isHome = homeAway == "home",
             quarterScores = quarterScores,
+            accentColorHex = accentColorHex,
         )
     }
 
@@ -350,5 +394,6 @@ object EspnJsonParser {
         val logoUrl: String,
         val isHome: Boolean,
         val quarterScores: List<String>,
+        val accentColorHex: String = "",
     )
 }

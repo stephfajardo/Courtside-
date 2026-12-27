@@ -101,7 +101,8 @@ class NbaApiClient(
 
         // Check postseason schedule if no upcoming game is present in regular-season feed.
         val needsPostseason = (state is WidgetDisplayState.NoUpcomingGame) ||
-            (state is WidgetDisplayState.RecentFinalGame && state.nextGame == null)
+            (state is WidgetDisplayState.RecentFinalGame && state.nextGame == null) ||
+            (state is WidgetDisplayState.LiveGame && state.nextGame == null)
         if (needsPostseason) {
             val postseasonGames = runCatching {
                 EspnJsonParser.parseEventsResponse(httpGet(teamScheduleUrl(team.id, seasonType = 3)))
@@ -118,6 +119,25 @@ class NbaApiClient(
                     keepFinalAfterCutoff = keepFinalAfterCutoff,
                 )
             }
+        }
+
+        // Enrich live game with current top scorer on EVERY sync (fallback to cached on transient failure).
+        if (state is WidgetDisplayState.LiveGame) {
+            val gameId = state.game.id
+            val summaryResult = runCatching {
+                EspnJsonParser.parseTopScorer(
+                    summaryJson = httpGet(gameSummaryUrl(gameId)),
+                    preferredTeamId = team.id,
+                )
+            }
+            val scorer = if (summaryResult.isSuccess) {
+                summaryResult.getOrNull()?.also { parsed ->
+                    cacheBestPerformer(gameId, parsed)
+                }
+            } else {
+                getCachedBestPerformer(gameId)
+            }
+            state = state.copy(bestPerformer = scorer)
         }
 
         // Enrich finished game with best performer from boxscore summary (cached per eventId!).

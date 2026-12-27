@@ -84,8 +84,10 @@ object WidgetPreferences {
     val KEY_AWAY_QUARTER_SCORES = stringPreferencesKey("away_quarter_scores")
     val KEY_HOME_CONFERENCE_PLACE = intPreferencesKey("home_conference_place")
     val KEY_AWAY_CONFERENCE_PLACE = intPreferencesKey("away_conference_place")
+    val KEY_HOME_ACCENT_COLOR = stringPreferencesKey("home_accent_color")
+    val KEY_AWAY_ACCENT_COLOR = stringPreferencesKey("away_accent_color")
 
-    // Secondary next-game summary (shown below RecentFinalGame / PostponedGame)
+    // Secondary next-game summary (shown below LiveGame / RecentFinalGame / PostponedGame)
     val KEY_NEXT_GAME_JSON = stringPreferencesKey("next_game_json")
     val KEY_MVP_JSON = stringPreferencesKey("mvp_json")
 
@@ -230,10 +232,18 @@ object WidgetPreferences {
                 prefs[KEY_MODE] = MODE_LIVE
                 prefs[KEY_UPDATED_AT_EPOCH_MS] = state.updatedAt.toEpochMilli()
                 prefs.remove(KEY_ERROR_MESSAGE)
-                prefs.remove(KEY_MVP_JSON)
-                prefs.remove(KEY_NEXT_GAME_JSON)
                 prefs[KEY_HAS_WIN_INFO] = false
                 writeGame(prefs, state.game)
+                if (state.bestPerformer != null) {
+                    prefs[KEY_MVP_JSON] = encodeBestPerformer(state.bestPerformer)
+                } else {
+                    prefs.remove(KEY_MVP_JSON)
+                }
+                if (state.nextGame != null) {
+                    prefs[KEY_NEXT_GAME_JSON] = encodeGameJson(state.nextGame)
+                } else {
+                    prefs.remove(KEY_NEXT_GAME_JSON)
+                }
             }
 
             is WidgetDisplayState.RecentFinalGame -> {
@@ -318,7 +328,13 @@ object WidgetPreferences {
 
         return when (mode) {
             MODE_LIVE -> readGame(prefs)?.let {
-                WidgetDisplayState.LiveGame(team = team, game = it, updatedAt = updatedAt)
+                WidgetDisplayState.LiveGame(
+                    team = team,
+                    game = it,
+                    updatedAt = updatedAt,
+                    bestPerformer = prefs[KEY_MVP_JSON]?.let(::decodeBestPerformer),
+                    nextGame = prefs[KEY_NEXT_GAME_JSON]?.let(::decodeGameJson),
+                )
             } ?: WidgetDisplayState.Loading(team)
 
             MODE_FINAL -> readGame(prefs)?.let { game ->
@@ -404,6 +420,8 @@ object WidgetPreferences {
         } else {
             prefs.remove(KEY_AWAY_CONFERENCE_PLACE)
         }
+        prefs[KEY_HOME_ACCENT_COLOR] = game.homeAccentColorHex
+        prefs[KEY_AWAY_ACCENT_COLOR] = game.awayAccentColorHex
     }
 
     private fun clearGame(prefs: MutablePreferences) {
@@ -433,6 +451,8 @@ object WidgetPreferences {
         prefs.remove(KEY_AWAY_QUARTER_SCORES)
         prefs.remove(KEY_HOME_CONFERENCE_PLACE)
         prefs.remove(KEY_AWAY_CONFERENCE_PLACE)
+        prefs.remove(KEY_HOME_ACCENT_COLOR)
+        prefs.remove(KEY_AWAY_ACCENT_COLOR)
     }
 
     private fun readGame(prefs: Preferences): NbaGame? {
@@ -468,6 +488,8 @@ object WidgetPreferences {
             awayQuarterScores = prefs[KEY_AWAY_QUARTER_SCORES]?.let(::decodeStringList).orEmpty(),
             homeConferencePlace = prefs[KEY_HOME_CONFERENCE_PLACE]?.takeIf { it > 0 },
             awayConferencePlace = prefs[KEY_AWAY_CONFERENCE_PLACE]?.takeIf { it > 0 },
+            homeAccentColorHex = prefs[KEY_HOME_ACCENT_COLOR].orEmpty(),
+            awayAccentColorHex = prefs[KEY_AWAY_ACCENT_COLOR].orEmpty(),
         )
     }
 
@@ -540,6 +562,8 @@ object WidgetPreferences {
             put("awayQuarterScores", JSONArray(game.awayQuarterScores))
             put("homeConferencePlace", game.homeConferencePlace ?: JSONObject.NULL)
             put("awayConferencePlace", game.awayConferencePlace ?: JSONObject.NULL)
+            put("homeAccentColorHex", game.homeAccentColorHex)
+            put("awayAccentColorHex", game.awayAccentColorHex)
         }.toString()
     }
 
@@ -578,6 +602,8 @@ object WidgetPreferences {
                 awayConferencePlace = o.optInt("awayConferencePlace").takeIf {
                     o.has("awayConferencePlace") && !o.isNull("awayConferencePlace") && it > 0
                 },
+                homeAccentColorHex = o.optString("homeAccentColorHex"),
+                awayAccentColorHex = o.optString("awayAccentColorHex"),
             )
         }.getOrNull()
     }

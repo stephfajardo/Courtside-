@@ -35,6 +35,11 @@ object NbaGameSelector {
 
         val teamGames = mergedById.values.toList()
 
+        val previewGame = teamGames
+            .asSequence()
+            .filter { it.state == GameState.PRE && it.startTime.isAfter(now) }
+            .minByOrNull { it.startTime }
+
         // 1. Live game ALWAYS takes top priority.
         val liveGame = teamGames
             .asSequence()
@@ -46,6 +51,8 @@ object NbaGameSelector {
                 team = team,
                 game = liveGame,
                 updatedAt = now,
+                bestPerformer = bestPerformerProvider?.invoke(liveGame),
+                nextGame = previewGame,
             )
         }
 
@@ -55,11 +62,6 @@ object NbaGameSelector {
         val nextGame = teamGames
             .asSequence()
             .filter { (it.state == GameState.PRE) && it.startTime.isAfter(cutoffInstant) }
-            .minByOrNull { it.startTime }
-
-        val previewGame = teamGames
-            .asSequence()
-            .filter { it.state == GameState.PRE && it.startTime.isAfter(now) }
             .minByOrNull { it.startTime }
 
         // 2. Keep the final score visible until the configured cutoff, with an upcoming-game peek.
@@ -152,6 +154,8 @@ object NbaGameSelector {
             broadcast = primary.broadcast.ifBlank { fallback.broadcast },
             homeQuarterScores = primary.homeQuarterScores.ifEmpty { fallback.homeQuarterScores },
             awayQuarterScores = primary.awayQuarterScores.ifEmpty { fallback.awayQuarterScores },
+            homeAccentColorHex = primary.homeAccentColorHex.ifBlank { fallback.homeAccentColorHex },
+            awayAccentColorHex = primary.awayAccentColorHex.ifBlank { fallback.awayAccentColorHex },
         )
     }
 }

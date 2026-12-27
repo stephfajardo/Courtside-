@@ -11,14 +11,20 @@ import com.stephen.heatcentral.data.NbaGameSelector
 import com.stephen.heatcentral.data.NbaTeams
 import com.stephen.heatcentral.data.formatConferencePlace
 import com.stephen.heatcentral.data.formatMatchTeamRecord
+import com.stephen.heatcentral.data.formatNextGameMetaLine
+import com.stephen.heatcentral.data.formatScoreboardRecord
+import com.stephen.heatcentral.data.formatScoreboardTopScorer
+import com.stephen.heatcentral.data.formatTeamNameTwoLines
 import com.stephen.heatcentral.data.PhtScheduleFormatter
 import com.stephen.heatcentral.data.WidgetDisplayState
 import com.stephen.heatcentral.data.WidgetThemePreset
 import com.stephen.heatcentral.data.WidgetThemeResolver
+import com.stephen.heatcentral.widget.NbaWidgetSyncWorker
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -547,5 +553,229 @@ class NbaScheduleLogicTest {
         assertNotEquals(heatDynamic.primaryColor, celticsDynamic.primaryColor)
         assertEquals(WidgetThemePreset.COURTSIDE, WidgetThemePreset.fromId("heat_vice"))
         assertNotEquals(NbaTeams.HEAT, NbaTeams.DEFAULT)
+    }
+
+    @Test
+    fun widgetGlassSurfacesUseHalfOpacityAcrossIntensitySettings() {
+        for (intensity in GlassIntensity.entries) {
+            val palette = WidgetThemeResolver.resolveForWidget(
+                WidgetThemePreset.TEAM_DYNAMIC,
+                NbaTeams.HEAT,
+                intensity,
+            )
+
+            assertEquals(0x80L, palette.glassSurface ushr 24)
+            assertEquals(0x80L, palette.glassSurfaceStrong ushr 24)
+        }
+    }
+
+    @Test
+    fun formatsCompactLiveClockAcrossAllGamePhases() {
+        val q1 = sampleGame("1", "2026-12-26T00:00:00Z", GameState.LIVE, period = 1, displayClock = "8:15", statusText = "8:15 - 1st")
+        val endQ1 = sampleGame("2", "2026-12-26T00:00:00Z", GameState.LIVE, period = 1, displayClock = "0.0", statusText = "End of 1st")
+        val half = sampleGame("3", "2026-12-26T00:00:00Z", GameState.LIVE, period = 2, displayClock = "0.0", statusText = "Halftime")
+        val q3 = sampleGame("4", "2026-12-26T00:00:00Z", GameState.LIVE, period = 3, displayClock = "5:42", statusText = "5:42 - 3rd")
+        val q4 = sampleGame("5", "2026-12-26T00:00:00Z", GameState.LIVE, period = 4, displayClock = "0:42", statusText = "0:42 - 4th")
+        val ot1 = sampleGame("6", "2026-12-26T00:00:00Z", GameState.LIVE, period = 5, displayClock = "2:10", statusText = "2:10 - OT")
+        val ot2 = sampleGame("7", "2026-12-26T00:00:00Z", GameState.LIVE, period = 6, displayClock = "1:05", statusText = "1:05 - 2OT")
+        val endOt2 = sampleGame("8", "2026-12-26T00:00:00Z", GameState.LIVE, period = 6, displayClock = "0.0", statusText = "End of 2nd OT")
+
+        assertEquals("Q1 8:15", PhtScheduleFormatter.formatLiveClockCompact(q1))
+        assertEquals("END Q1", PhtScheduleFormatter.formatLiveClockCompact(endQ1))
+        assertEquals("HALF", PhtScheduleFormatter.formatLiveClockCompact(half))
+        assertEquals("Q3 5:42", PhtScheduleFormatter.formatLiveClockCompact(q3))
+        assertEquals("Q4 0:42", PhtScheduleFormatter.formatLiveClockCompact(q4))
+        assertEquals("OT 2:10", PhtScheduleFormatter.formatLiveClockCompact(ot1))
+        assertEquals("2OT 1:05", PhtScheduleFormatter.formatLiveClockCompact(ot2))
+        assertEquals("END 2OT", PhtScheduleFormatter.formatLiveClockCompact(endOt2))
+    }
+
+    @Test
+    fun formatsScoreboardRecordTopScorerAndNextGameBanner() {
+        assertEquals("20 - 11", formatScoreboardRecord("20-11"))
+        assertEquals("— - —", formatScoreboardRecord(""))
+
+        val performer = BestPerformer(
+            name = "Jayson Tatum",
+            shortName = "J. Tatum",
+            teamId = "2",
+            teamAbbreviation = "BOS",
+            points = 30,
+            rebounds = 4,
+            assists = 9,
+        )
+        assertEquals("J. TATUM" to "30 pts 4 Rebs 9 ast", formatScoreboardTopScorer(performer))
+
+        // 2026-12-28 07:00 AM PHT = 2026-12-27T23:00:00Z
+        val nextHome = sampleGame(
+            id = "next-cha",
+            startIso = "2026-12-27T23:00:00Z",
+            state = GameState.PRE,
+            homeId = NbaTeams.HEAT.id,
+            awayId = "30", // CHA
+        )
+        assertEquals(
+            "NEXT VS CHA: Mon, Dec 28 - 7:00 am PHT",
+            PhtScheduleFormatter.formatNextGameBanner(nextHome, NbaTeams.HEAT.id),
+        )
+    }
+
+    @Test
+    fun parseTopScorerRanksByPointsAcrossBothTeamsAndSkipsZeroStats() {
+        val summaryWithScorers = """
+        {
+          "boxscore": {
+            "players": [
+              {
+                "team": { "id": "14", "abbreviation": "MIA" },
+                "statistics": [{
+                  "labels": ["MIN","PTS","REB","AST","STL","BLK","TO"],
+                  "athletes": [{
+                    "didNotPlay": false,
+                    "athlete": { "displayName": "Bam Adebayo", "shortName": "B. Adebayo" },
+                    "stats": ["28","18","12","8","3","2","0"]
+                  }]
+                }]
+              },
+              {
+                "team": { "id": "2", "abbreviation": "BOS" },
+                "statistics": [{
+                  "labels": ["MIN","PTS","REB","AST","STL","BLK","TO"],
+                  "athletes": [{
+                    "didNotPlay": false,
+                    "athlete": { "displayName": "Jayson Tatum", "shortName": "J. Tatum" },
+                    "stats": ["29","30","4","2","0","0","2"]
+                  }]
+                }]
+              }
+            ]
+          }
+        }
+        """.trimIndent()
+
+        // Top scorer strictly picks Tatum (30 pts) even though Bam has higher impactScore
+        val top = EspnJsonParser.parseTopScorer(summaryWithScorers, preferredTeamId = "14")
+        assertNotNull(top)
+        assertEquals("Jayson Tatum", top!!.name)
+        assertEquals(30, top.points)
+
+        val emptySummary = """
+        {
+          "boxscore": {
+            "players": [{
+              "team": { "id": "14", "abbreviation": "MIA" },
+              "statistics": [{
+                "labels": ["MIN","PTS","REB","AST"],
+                "athletes": [{
+                  "didNotPlay": false,
+                  "athlete": { "displayName": "Starter One", "shortName": "S. One" },
+                  "stats": ["1","0","0","0"]
+                }]
+              }]
+            }]
+          }
+        }
+        """.trimIndent()
+        assertNull(EspnJsonParser.parseTopScorer(emptySummary, preferredTeamId = "14"))
+    }
+
+    @Test
+    fun apiClientRefreshesLiveTopScorerEverySyncAndAttachesNextGame() = runTest {
+        var summaryCall = 0
+        val scoreboardJson = """
+        {
+          "events": [{
+            "id": "live-42",
+            "date": "2026-12-26T00:00Z",
+            "competitions": [{
+              "date": "2026-12-26T00:00Z",
+              "status": { "period": 3, "displayClock": "5:42", "type": { "state": "in", "shortDetail": "5:42 - 3rd" } },
+              "competitors": [
+                { "id": "2", "homeAway": "home", "score": "78", "linescores": [{"value": 24},{"value": 28},{"value": 26}], "team": { "id": "2", "abbreviation": "BOS" } },
+                { "id": "14", "homeAway": "away", "score": "75", "linescores": [{"value": 22},{"value": 27},{"value": 26}], "team": { "id": "14", "abbreviation": "MIA" } }
+              ]
+            }]
+          }]
+        }
+        """.trimIndent()
+        val scheduleJson = """
+        {
+          "events": [{
+            "id": "next-cha",
+            "date": "2026-12-27T23:00Z",
+            "competitions": [{
+              "date": "2026-12-27T23:00Z",
+              "status": { "type": { "state": "pre", "shortDetail": "Scheduled" } },
+              "competitors": [
+                { "id": "14", "homeAway": "home", "score": "0", "team": { "id": "14", "abbreviation": "MIA" } },
+                { "id": "30", "homeAway": "away", "score": "0", "team": { "id": "30", "abbreviation": "CHA" } }
+              ]
+            }]
+          }]
+        }
+        """.trimIndent()
+        val summaryFirst = """
+        {
+          "boxscore": { "players": [{ "team": { "id": "2", "abbreviation": "BOS" }, "statistics": [{ "labels": ["PTS","REB","AST"], "athletes": [{ "didNotPlay": false, "athlete": { "displayName": "Jayson Tatum", "shortName": "J. Tatum" }, "stats": ["22","3","5"] }] }] }] }
+        }
+        """.trimIndent()
+        val summarySecond = """
+        {
+          "boxscore": { "players": [{ "team": { "id": "2", "abbreviation": "BOS" }, "statistics": [{ "labels": ["PTS","REB","AST"], "athletes": [{ "didNotPlay": false, "athlete": { "displayName": "Jayson Tatum", "shortName": "J. Tatum" }, "stats": ["30","4","9"] }] }] }] }
+        }
+        """.trimIndent()
+        val cache = mutableMapOf<String, BestPerformer>()
+        val client = NbaApiClient(
+            httpGet = { url ->
+                when {
+                    url.contains("summary?event=live-42") -> {
+                        summaryCall++
+                        if (summaryCall == 1) summaryFirst else summarySecond
+                    }
+                    url.contains("teams/14/schedule") -> scheduleJson
+                    else -> scoreboardJson
+                }
+            },
+            nowProvider = { Instant.parse("2026-12-26T01:00:00Z") },
+            getCachedBestPerformer = { cache[it] },
+            cacheBestPerformer = { id, p -> cache[id] = p },
+        )
+
+        val first = client.fetchWidgetState(NbaTeams.HEAT) as WidgetDisplayState.LiveGame
+        val second = client.fetchWidgetState(NbaTeams.HEAT) as WidgetDisplayState.LiveGame
+        assertEquals(2, summaryCall)
+        assertEquals(22, first.bestPerformer?.points)
+        assertEquals(30, second.bestPerformer?.points)
+        assertEquals("next-cha", first.nextGame?.id)
+    }
+
+    @Test
+    fun formatsNextGameTeamTwoLinesMetaAndPhtDates() {
+        assertEquals("MIAMI" to "HEAT", formatTeamNameTwoLines("14", "Heat"))
+        assertEquals("MINNESOTA" to "TIMBERWOLVES", formatTeamNameTwoLines("16", "Timberwolves"))
+        assertEquals("PORTLAND" to "TRAIL BLAZERS", formatTeamNameTwoLines("22", "Portland Trail Blazers"))
+        assertEquals("CUSTOM" to "SQUAD ONE", formatTeamNameTwoLines("999", "Custom Squad One"))
+
+        // Dec 27 2026 11:58 AM PHT (03:58Z) -> Tomorrow Dec 28 3:30 AM PHT (Dec 27 19:30Z) = 15h 32m
+        val now = Instant.parse("2026-12-27T03:58:00Z")
+        val tomorrowGame = Instant.parse("2026-12-27T19:30:00Z")
+        assertEquals("Tomorrow • 3:30 AM PHT", PhtScheduleFormatter.formatGameTimePht(tomorrowGame, now))
+        assertEquals("in 15h 32m • Target Center", formatNextGameMetaLine(tomorrowGame, "Target Center", now))
+
+        val todayGame = Instant.parse("2026-12-27T08:00:00Z") // 4:00 PM PHT same day
+        assertEquals("Today • 4:00 PM PHT", PhtScheduleFormatter.formatGameTimePht(todayGame, now))
+
+        val laterGame = Instant.parse("2026-12-30T00:00:00Z") // Wed, Dec 30 8:00 AM PHT
+        assertEquals("Wed, Dec 30 • 8:00 AM PHT", PhtScheduleFormatter.formatGameTimePht(laterGame, now))
+    }
+
+    @Test
+    fun countdownRedrawDelayAdaptsToTipOffProximity() {
+        val now = Instant.parse("2026-12-27T10:00:00Z")
+        assertEquals(3L, NbaWidgetSyncWorker.nextCountdownRefreshDelayMinutes(now.plusSeconds(10 * 60), now))
+        assertEquals(5L, NbaWidgetSyncWorker.nextCountdownRefreshDelayMinutes(now.plusSeconds(45 * 60), now))
+        assertEquals(10L, NbaWidgetSyncWorker.nextCountdownRefreshDelayMinutes(now.plusSeconds(90 * 60), now))
+        assertEquals(15L, NbaWidgetSyncWorker.nextCountdownRefreshDelayMinutes(now.plusSeconds(15 * 60 * 60), now))
+        assertEquals(30L, NbaWidgetSyncWorker.nextCountdownRefreshDelayMinutes(now.plusSeconds(36 * 60 * 60), now))
     }
 }
