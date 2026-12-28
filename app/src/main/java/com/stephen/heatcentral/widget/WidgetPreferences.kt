@@ -37,6 +37,20 @@ data class WidgetStyleConfig(
     val glassIntensity: GlassIntensity = GlassIntensity.BALANCED,
 )
 
+data class NotificationSettings(
+    val gameStarting: Boolean = true,
+    val halftime: Boolean = true,
+    val halftime3Min: Boolean = true,
+    val halftime2Min: Boolean = true,
+    val halftime1Min: Boolean = true,
+    val q2Starting: Boolean = true,
+    val q3Starting: Boolean = true,
+    val q4Starting: Boolean = true,
+    val overtime: Boolean = true,
+    val closeGame: Boolean = true,
+    val finalScore: Boolean = true,
+)
+
 object WidgetPreferences {
     val KEY_SELECTED_TEAM_ID = stringPreferencesKey("selected_team_id")
     val KEY_THEME_PRESET = stringPreferencesKey("selected_theme_preset")
@@ -44,6 +58,20 @@ object WidgetPreferences {
     val KEY_LAST_SYNC_MS = longPreferencesKey("last_sync_epoch_ms")
     val KEY_SCHEDULE_CUTOFF_MINUTES_PHT = intPreferencesKey("schedule_cutoff_minutes_pht")
     val KEY_KEEP_FINAL_AFTER_CUTOFF = booleanPreferencesKey("keep_final_after_cutoff")
+
+    // Notification preference keys
+    val KEY_NOTIF_GAME_STARTING = booleanPreferencesKey("notif_game_starting")
+    val KEY_NOTIF_HALFTIME = booleanPreferencesKey("notif_halftime")
+    val KEY_NOTIF_HALFTIME_3MIN = booleanPreferencesKey("notif_halftime_3min")
+    val KEY_NOTIF_HALFTIME_2MIN = booleanPreferencesKey("notif_halftime_2min")
+    val KEY_NOTIF_HALFTIME_1MIN = booleanPreferencesKey("notif_halftime_1min")
+    val KEY_NOTIF_Q2_STARTING = booleanPreferencesKey("notif_q2_starting")
+    val KEY_NOTIF_Q3_STARTING = booleanPreferencesKey("notif_q3_starting")
+    val KEY_NOTIF_Q4_STARTING = booleanPreferencesKey("notif_q4_starting")
+    val KEY_NOTIF_OVERTIME = booleanPreferencesKey("notif_overtime")
+    val KEY_NOTIF_CLOSE_GAME = booleanPreferencesKey("notif_close_game")
+    val KEY_NOTIF_FINAL_SCORE = booleanPreferencesKey("notif_final_score")
+
     private val KEY_CACHED_MVP_EVENT_ID = stringPreferencesKey("cached_mvp_event_id")
     private val KEY_CACHED_MVP_JSON = stringPreferencesKey("cached_mvp_json")
     private val KEY_CACHED_STANDINGS_JSON = stringPreferencesKey("cached_conference_standings_json")
@@ -137,6 +165,58 @@ object WidgetPreferences {
     suspend fun setGlassIntensity(context: Context, intensity: GlassIntensity) {
         context.heatCentralDataStore.edit { prefs ->
             prefs[KEY_GLASS_INTENSITY] = intensity.id
+        }
+    }
+
+    fun notificationSettingsFlow(context: Context): Flow<NotificationSettings> {
+        return context.heatCentralDataStore.data.map { prefs ->
+            NotificationSettings(
+                gameStarting = prefs[KEY_NOTIF_GAME_STARTING] ?: true,
+                halftime = prefs[KEY_NOTIF_HALFTIME] ?: true,
+                halftime3Min = prefs[KEY_NOTIF_HALFTIME_3MIN] ?: true,
+                halftime2Min = prefs[KEY_NOTIF_HALFTIME_2MIN] ?: true,
+                halftime1Min = prefs[KEY_NOTIF_HALFTIME_1MIN] ?: true,
+                q2Starting = prefs[KEY_NOTIF_Q2_STARTING] ?: true,
+                q3Starting = prefs[KEY_NOTIF_Q3_STARTING] ?: true,
+                q4Starting = prefs[KEY_NOTIF_Q4_STARTING] ?: true,
+                overtime = prefs[KEY_NOTIF_OVERTIME] ?: true,
+                closeGame = prefs[KEY_NOTIF_CLOSE_GAME] ?: true,
+                finalScore = prefs[KEY_NOTIF_FINAL_SCORE] ?: true,
+            )
+        }
+    }
+
+    suspend fun getNotificationSettings(context: Context): NotificationSettings {
+        return notificationSettingsFlow(context).first()
+    }
+
+    suspend fun setNotificationSetting(context: Context, key: Preferences.Key<Boolean>, enabled: Boolean) {
+        context.heatCentralDataStore.edit { prefs ->
+            prefs[key] = enabled
+        }
+    }
+
+    suspend fun isNotificationSent(context: Context, gameId: String, alertType: String): Boolean {
+        val key = booleanPreferencesKey("notif_sent_${gameId}_$alertType")
+        return context.heatCentralDataStore.data.first()[key] == true
+    }
+
+    suspend fun markNotificationSent(context: Context, gameId: String, alertType: String) {
+        val key = booleanPreferencesKey("notif_sent_${gameId}_$alertType")
+        context.heatCentralDataStore.edit { prefs ->
+            prefs[key] = true
+        }
+    }
+
+    suspend fun getHalftimeStart(context: Context, gameId: String): Long? {
+        val key = longPreferencesKey("halftime_start_$gameId")
+        return context.heatCentralDataStore.data.first()[key]
+    }
+
+    suspend fun setHalftimeStart(context: Context, gameId: String, epochMs: Long) {
+        val key = longPreferencesKey("halftime_start_$gameId")
+        context.heatCentralDataStore.edit { prefs ->
+            prefs[key] = epochMs
         }
     }
 

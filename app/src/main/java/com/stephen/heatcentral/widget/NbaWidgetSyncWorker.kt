@@ -20,6 +20,7 @@ import com.stephen.heatcentral.data.BestPerformer
 import com.stephen.heatcentral.data.NbaApiClient
 import com.stephen.heatcentral.data.PhtScheduleFormatter
 import com.stephen.heatcentral.data.WidgetDisplayState
+import com.stephen.heatcentral.notifications.NbaNotificationManager
 import kotlinx.coroutines.runBlocking
 import java.time.Duration
 import java.time.Instant
@@ -56,6 +57,17 @@ class NbaWidgetSyncWorker(
         val apiClient = createApiClient(applicationContext)
         val outcome = apiClient.fetchOutcome(team, scheduleCutoffMinutesPht, keepFinalAfterCutoff)
         val state = outcome.displayState
+
+        // Check and send game notifications if applicable
+        when (state) {
+            is WidgetDisplayState.LiveGame -> {
+                NbaNotificationManager.checkAndSendNotifications(applicationContext, team, state.game)
+            }
+            is WidgetDisplayState.RecentFinalGame -> {
+                NbaNotificationManager.checkAndSendNotifications(applicationContext, team, state.game)
+            }
+            else -> {}
+        }
 
         // Pre-cache official team logos for the displayed matchup so widget renders them instantly.
         preloadLogosForState(applicationContext, state)

@@ -1,6 +1,7 @@
 package com.stephen.heatcentral.ui
 
 import android.app.Application
+import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.stephen.heatcentral.data.Conference
@@ -13,6 +14,7 @@ import com.stephen.heatcentral.data.WidgetDisplayState
 import com.stephen.heatcentral.data.WidgetThemePreset
 import com.stephen.heatcentral.data.WidgetThemeResolver
 import com.stephen.heatcentral.widget.NbaWidgetSyncWorker
+import com.stephen.heatcentral.widget.NotificationSettings
 import com.stephen.heatcentral.widget.WidgetPreferences
 import com.stephen.heatcentral.widget.WidgetStyleConfig
 import kotlinx.coroutines.Job
@@ -28,6 +30,7 @@ data class HeatCentralUiState(
     val glassIntensity: GlassIntensity = GlassIntensity.BALANCED,
     val scheduleCutoffMinutesPht: Int = PhtScheduleFormatter.DEFAULT_SCHEDULE_CUTOFF_MINUTES_PHT,
     val keepFinalAfterCutoff: Boolean = false,
+    val notificationSettings: NotificationSettings = NotificationSettings(),
     val widgetState: WidgetDisplayState = WidgetDisplayState.Loading(NbaTeams.DEFAULT),
     val isRefreshing: Boolean = false,
     val searchQuery: String = "",
@@ -66,6 +69,7 @@ class HeatCentralViewModel(application: Application) : AndroidViewModel(applicat
             val savedStyle = WidgetPreferences.getStyleConfig(app)
             val savedCutoffMinutesPht = WidgetPreferences.getScheduleCutoffMinutesPht(app)
             val savedKeepFinalAfterCutoff = WidgetPreferences.getKeepFinalAfterCutoff(app)
+            val savedNotificationSettings = WidgetPreferences.getNotificationSettings(app)
             _uiState.update {
                 it.copy(
                     selectedTeam = savedTeam,
@@ -73,6 +77,7 @@ class HeatCentralViewModel(application: Application) : AndroidViewModel(applicat
                     glassIntensity = savedStyle.glassIntensity,
                     scheduleCutoffMinutesPht = savedCutoffMinutesPht,
                     keepFinalAfterCutoff = savedKeepFinalAfterCutoff,
+                    notificationSettings = savedNotificationSettings,
                     widgetState = WidgetDisplayState.Loading(savedTeam),
                 )
             }
@@ -136,6 +141,15 @@ class HeatCentralViewModel(application: Application) : AndroidViewModel(applicat
             WidgetPreferences.setKeepFinalAfterCutoff(app, keepFinal)
             _uiState.update { it.copy(keepFinalAfterCutoff = keepFinal) }
             refreshCurrentTeam(_uiState.value.selectedTeam)
+        }
+    }
+
+    fun setNotificationSetting(key: Preferences.Key<Boolean>, enabled: Boolean) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            WidgetPreferences.setNotificationSetting(app, key, enabled)
+            val updatedSettings = WidgetPreferences.getNotificationSettings(app)
+            _uiState.update { it.copy(notificationSettings = updatedSettings) }
         }
     }
 

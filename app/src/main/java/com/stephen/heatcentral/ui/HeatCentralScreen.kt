@@ -1,13 +1,27 @@
 package com.stephen.heatcentral.ui
 
+import android.Manifest
 import android.app.TimePickerDialog
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
 import android.text.format.DateFormat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.datastore.preferences.core.Preferences
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.stephen.heatcentral.widget.NotificationSettings
+import com.stephen.heatcentral.widget.WidgetPreferences
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -524,6 +538,7 @@ fun HeatCentralSettingsScreen(
     onSelectThemePreset: (WidgetThemePreset) -> Unit,
     onSelectGlassIntensity: (GlassIntensity) -> Unit,
     onSelectScheduleCutoff: (Int) -> Unit,
+    onNotificationSettingChange: (Preferences.Key<Boolean>, Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = uiState.palette
@@ -592,6 +607,15 @@ fun HeatCentralSettingsScreen(
                         )
                     }
 
+                    item(key = "game_notifications") {
+                        GameNotificationsSection(
+                            selectedTeam = uiState.selectedTeam,
+                            notificationSettings = uiState.notificationSettings,
+                            palette = palette,
+                            onNotificationSettingChange = onNotificationSettingChange,
+                        )
+                    }
+
                     item(key = "schedule_cutoff") {
                         Column(
                             modifier = Modifier
@@ -643,6 +667,114 @@ fun HeatCentralSettingsScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameNotificationsSection(
+    selectedTeam: NbaTeam,
+    notificationSettings: NotificationSettings,
+    palette: ResolvedWidgetPalette,
+    onNotificationSettingChange: (Preferences.Key<Boolean>, Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val textMain = Color(palette.textPrimary)
+    val textMuted = Color(palette.textMuted)
+
+    var hasNotificationPermission by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+        )
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(palette.glassSurface))
+            .border(1.dp, Color(palette.glassBorderTop), RoundedCornerShape(18.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "Game Notifications",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = textMain,
+        )
+        Text(
+            text = "Get live alerts for ${selectedTeam.abbreviation} games in Philippine time. Tapping any notification opens the app.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(palette.textSecondary),
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+            FilledTonalButton(
+                onClick = {
+                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                },
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = Color(palette.accentHighlight).copy(alpha = 0.3f),
+                    contentColor = textMain,
+                ),
+            ) {
+                Text(text = "Grant Notification Permission", fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        val items = listOf(
+            Triple("Game starting", notificationSettings.gameStarting, WidgetPreferences.KEY_NOTIF_GAME_STARTING),
+            Triple("Halftime", notificationSettings.halftime, WidgetPreferences.KEY_NOTIF_HALFTIME),
+            Triple("About 3 mins left in halftime (estimate)", notificationSettings.halftime3Min, WidgetPreferences.KEY_NOTIF_HALFTIME_3MIN),
+            Triple("About 2 mins left in halftime (estimate)", notificationSettings.halftime2Min, WidgetPreferences.KEY_NOTIF_HALFTIME_2MIN),
+            Triple("About 1 min left in halftime (estimate)", notificationSettings.halftime1Min, WidgetPreferences.KEY_NOTIF_HALFTIME_1MIN),
+            Triple("2nd quarter starting", notificationSettings.q2Starting, WidgetPreferences.KEY_NOTIF_Q2_STARTING),
+            Triple("3rd quarter starting", notificationSettings.q3Starting, WidgetPreferences.KEY_NOTIF_Q3_STARTING),
+            Triple("4th quarter starting", notificationSettings.q4Starting, WidgetPreferences.KEY_NOTIF_Q4_STARTING),
+            Triple("Overtime", notificationSettings.overtime, WidgetPreferences.KEY_NOTIF_OVERTIME),
+            Triple("Close game (5 points or less late in 4th)", notificationSettings.closeGame, WidgetPreferences.KEY_NOTIF_CLOSE_GAME),
+            Triple("Final score", notificationSettings.finalScore, WidgetPreferences.KEY_NOTIF_FINAL_SCORE),
+        )
+
+        for ((label, checked, key) in items) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = textMain,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = checked,
+                    onCheckedChange = { enabled ->
+                        onNotificationSettingChange(key, enabled)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(palette.accentHighlight),
+                        checkedTrackColor = Color(palette.accentHighlight).copy(alpha = 0.5f),
+                    ),
+                )
             }
         }
     }

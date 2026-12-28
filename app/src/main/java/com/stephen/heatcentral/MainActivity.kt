@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
                     onSelectThemePreset = viewModel::selectThemePreset,
                     onSelectGlassIntensity = viewModel::selectGlassIntensity,
                     onSelectScheduleCutoff = viewModel::selectScheduleCutoffMinutesPht,
+                    onNotificationSettingChange = viewModel::setNotificationSetting,
                     onBack = { showSettings = false },
                 )
             } else {
