@@ -9,7 +9,9 @@ import com.stephen.heatcentral.data.GameState
 import com.stephen.heatcentral.data.NbaGame
 import com.stephen.heatcentral.data.NbaTeams
 import com.stephen.heatcentral.widget.BitmapScoreboard
+import com.stephen.heatcentral.widget.ScoreboardFonts
 import com.stephen.heatcentral.widget.calculateWidgetMemoryCapBytes
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -107,6 +109,14 @@ class LiveScoreboardRenderTest {
         val file = File(dir, "$name.png")
         FileOutputStream(file).use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+    }
+
+    @Test
+    fun teamNameFontsLoadForEveryNbaTeam() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        NbaTeams.ALL.forEach { team ->
+            assertNotNull("Missing ${team.fullName} typeface", ScoreboardFonts.loadTeamNameTypeface(context, team.id))
         }
     }
 

@@ -23,10 +23,10 @@ object NbaTeams {
     val HEAT = NbaTeam("14", "MIA", "mia", "Miami", "Heat", Conference.EAST, "#98002E", "#F9A01B")
 
     val ALL: List<NbaTeam> = listOf(
-        NbaTeam("1", "ATL", "atl", "Atlanta", "Hawks", Conference.EAST, "#E03A3E", "#C1D32F"),
+        NbaTeam("1", "ATL", "atl", "Atlanta", "Hawks", Conference.EAST, "#E03A3E", "##FDB927"),
         NbaTeam("2", "BOS", "bos", "Boston", "Celtics", Conference.EAST, "#007A33", "#BA9653"),
         NbaTeam("17", "BKN", "bkn", "Brooklyn", "Nets", Conference.EAST, "#2D2D2D", "#C4CED4"),
-        NbaTeam("30", "CHA", "cha", "Charlotte", "Hornets", Conference.EAST, "#1D1160", "#00788C"),
+        NbaTeam("30", "CHA", "cha", "Charlotte", "Hornets", Conference.EAST, "#00788C", "#1D1160"),
         NbaTeam("4", "CHI", "chi", "Chicago", "Bulls", Conference.EAST, "#CE1141", "#D4D8DF"),
         NbaTeam("5", "CLE", "cle", "Cleveland", "Cavaliers", Conference.EAST, "#860038", "#FDBB30"),
         NbaTeam("6", "DAL", "dal", "Dallas", "Mavericks", Conference.WEST, "#00538C", "#B8C4CA"),
@@ -34,7 +34,7 @@ object NbaTeams {
         NbaTeam("8", "DET", "det", "Detroit", "Pistons", Conference.EAST, "#C8102E", "#1D42BA"),
         NbaTeam("9", "GSW", "gs", "Golden State", "Warriors", Conference.WEST, "#1D428A", "#FFC72C"),
         NbaTeam("10", "HOU", "hou", "Houston", "Rockets", Conference.WEST, "#CE1141", "#C4CED4"),
-        NbaTeam("11", "IND", "ind", "Indiana", "Pacers", Conference.EAST, "#002D62", "#FDBB30"),
+        NbaTeam("11", "IND", "ind", "Indiana", "Pacers", Conference.EAST, "#FDBB30", "#002D62"),
         NbaTeam("12", "LAC", "lac", "LA", "Clippers", Conference.WEST, "#C8102E", "#1D428A"),
         NbaTeam("13", "LAL", "lal", "Los Angeles", "Lakers", Conference.WEST, "#552583", "#FDB927"),
         NbaTeam("29", "MEM", "mem", "Memphis", "Grizzlies", Conference.WEST, "#5D76A9", "#12173F"),
@@ -51,7 +51,7 @@ object NbaTeams {
         NbaTeam("23", "SAC", "sac", "Sacramento", "Kings", Conference.WEST, "#5A2D81", "#A6B0BD"),
         NbaTeam("24", "SAS", "sa", "San Antonio", "Spurs", Conference.WEST, "#3A3E42", "#C4CED4"),
         NbaTeam("28", "TOR", "tor", "Toronto", "Raptors", Conference.EAST, "#CE1141", "#D4D8DF"),
-        NbaTeam("26", "UTA", "utah", "Utah", "Jazz", Conference.WEST, "#002B5C", "#F9A01B"),
+        NbaTeam("26", "UTA", "utah", "Utah", "Jazz", Conference.WEST, "#753BBD", "#00A9E0"),
         NbaTeam("27", "WAS", "wsh", "Washington", "Wizards", Conference.EAST, "#002B5C", "#E31837"),
     )
 

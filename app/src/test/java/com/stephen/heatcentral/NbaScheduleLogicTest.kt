@@ -71,6 +71,13 @@ class NbaScheduleLogicTest {
     )
 
     @Test
+    fun requestedTeamPrimaryColorsAreUsed() {
+        assertEquals("#753BBD", NbaTeams.findById("26")?.primaryColorHex)
+        assertEquals("#FDBB30", NbaTeams.findById("11")?.primaryColorHex)
+        assertEquals("#00788C", NbaTeams.findById("30")?.primaryColorHex)
+    }
+
+    @Test
     fun all30NbaTeamsHaveUniqueIdsAbbreviationsAndLogoUrls() {
         assertEquals(30, NbaTeams.ALL.size)
         assertEquals(30, NbaTeams.ALL.map { it.id }.toSet().size)

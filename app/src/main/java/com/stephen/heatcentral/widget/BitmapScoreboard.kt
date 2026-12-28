@@ -73,6 +73,7 @@ data class ScoreboardTypefaces(
 object ScoreboardFonts {
     @Volatile
     private var cached: ScoreboardTypefaces? = null
+    private val teamTypefaceCache = mutableMapOf<Int, Typeface>()
 
     fun load(context: Context): ScoreboardTypefaces {
         cached?.let { return it }
@@ -102,6 +103,46 @@ object ScoreboardFonts {
                 bodyBold = bodyBold,
                 bodySemiBold = bodySemiBold,
             ).also { cached = it }
+        }
+    }
+
+    fun loadTeamNameTypeface(context: Context, teamId: String): Typeface? {
+        val fontRes = when (teamId) {
+            "1" -> R.font.nba_team_atl
+            "2" -> R.font.nba_team_bos
+            "17" -> R.font.nba_team_bkn
+            "30" -> R.font.nba_team_cha
+            "4" -> R.font.nba_team_chi
+            "5" -> R.font.nba_team_cle
+            "6" -> R.font.nba_team_dal
+            "7" -> R.font.nba_team_den
+            "8" -> R.font.nba_team_det
+            "9" -> R.font.nba_team_gsw
+            "10" -> R.font.nba_team_hou
+            "11" -> R.font.nba_team_ind
+            "12" -> R.font.nba_team_lac
+            "13" -> R.font.nba_team_lal
+            "29" -> R.font.nba_team_mem
+            "14" -> R.font.miami_heat
+            "15" -> R.font.nba_team_mil
+            "16" -> R.font.nba_team_min
+            "3" -> R.font.nba_team_nop
+            "18" -> R.font.nba_team_nyk
+            "25" -> R.font.nba_team_okc
+            "19" -> R.font.nba_team_orl
+            "20" -> R.font.nba_team_phi
+            "21" -> R.font.nba_team_phx
+            "22" -> R.font.nba_team_por
+            "23" -> R.font.nba_team_sac
+            "24" -> R.font.nba_team_sas
+            "28" -> R.font.nba_team_tor
+            "26" -> R.font.nba_team_uta
+            "27" -> R.font.nba_team_was
+            else -> return null
+        }
+        return synchronized(this) {
+            teamTypefaceCache[fontRes] ?: ResourcesCompat.getFont(context.applicationContext, fontRes)
+                ?.also { teamTypefaceCache[fontRes] = it }
         }
     }
 }
@@ -201,6 +242,8 @@ object BitmapScoreboard {
             awayLogo = awayLogo,
             homeLogo = homeLogo,
             typefaces = fonts,
+            awayTypeface = ScoreboardFonts.loadTeamNameTypeface(context, game.awayTeamId) ?: fonts.display,
+            homeTypeface = ScoreboardFonts.loadTeamNameTypeface(context, game.homeTeamId) ?: fonts.display,
         )
     }
 
@@ -462,6 +505,8 @@ object BitmapScoreboard {
         awayLogo: Bitmap?,
         homeLogo: Bitmap?,
         typefaces: ScoreboardTypefaces,
+        awayTypeface: Typeface,
+        homeTypeface: Typeface,
     ) {
         val w = widthPx.toFloat()
         val h = heightPx.toFloat()
@@ -499,9 +544,16 @@ object BitmapScoreboard {
         val minTeamSize = 8.4f * unit
         val gapToVs = 9.0f * unit
 
-        val teamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val awayTeamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            typeface = typefaces.display
+            typeface = awayTypeface
+            textAlign = Paint.Align.CENTER
+            textSize = teamSize
+            letterSpacing = 0.01f
+        }
+        val homeTeamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = homeTypeface
             textAlign = Paint.Align.CENTER
             textSize = teamSize
             letterSpacing = 0.01f
@@ -513,8 +565,8 @@ object BitmapScoreboard {
             textSize = vsSize
         }
 
-        val maxAwayW = { max(teamPaint.measureText(awayLine1), teamPaint.measureText(awayLine2)) }
-        val maxHomeW = { max(teamPaint.measureText(homeLine1), teamPaint.measureText(homeLine2)) }
+        val maxAwayW = { max(awayTeamPaint.measureText(awayLine1), awayTeamPaint.measureText(awayLine2)) }
+        val maxHomeW = { max(homeTeamPaint.measureText(homeLine1), homeTeamPaint.measureText(homeLine2)) }
         val vsW = { vsPaint.measureText("VS") }
 
         while (
@@ -523,7 +575,8 @@ object BitmapScoreboard {
         ) {
             teamSize = (teamSize * 0.92f).coerceAtLeast(minTeamSize)
             vsSize = (teamSize * 0.76f).coerceAtLeast(7.2f * unit)
-            teamPaint.textSize = teamSize
+            awayTeamPaint.textSize = teamSize
+            homeTeamPaint.textSize = teamSize
             vsPaint.textSize = vsSize
         }
 
@@ -538,12 +591,10 @@ object BitmapScoreboard {
         val homeCx = startX + finalAwayW + gapToVs + finalVsW + gapToVs + finalHomeW / 2f
 
         val lineHeight = teamSize * 1.12f
-        val tb = Rect()
-        teamPaint.getTextBounds("MIAMI", 0, 5, tb)
-        val capOffset = tb.height() / 2f - tb.bottom
-
-        drawTwoLineTeamName(canvas, awayLine1, awayLine2, awayCx, matchCenterY, lineHeight, capOffset, teamPaint)
-        drawTwoLineTeamName(canvas, homeLine1, homeLine2, homeCx, matchCenterY, lineHeight, capOffset, teamPaint)
+        val awayCapOffset = teamNameCapOffset(awayTeamPaint, awayLine1.ifBlank { awayLine2 })
+        val homeCapOffset = teamNameCapOffset(homeTeamPaint, homeLine1.ifBlank { homeLine2 })
+        drawTwoLineTeamName(canvas, awayLine1, awayLine2, awayCx, matchCenterY, lineHeight, awayCapOffset, awayTeamPaint)
+        drawTwoLineTeamName(canvas, homeLine1, homeLine2, homeCx, matchCenterY, lineHeight, homeCapOffset, homeTeamPaint)
 
         val vsBounds = Rect()
         vsPaint.getTextBounds("VS", 0, 2, vsBounds)
@@ -597,6 +648,12 @@ object BitmapScoreboard {
         val mfm = metaPaint.fontMetrics
         canvas.drawText(finalDate, boxRect.centerX(), line1CenterY - (dfm.ascent + dfm.descent) / 2f, datePaint)
         canvas.drawText(finalMeta, boxRect.centerX(), line2CenterY - (mfm.ascent + mfm.descent) / 2f, metaPaint)
+    }
+
+    private fun teamNameCapOffset(paint: Paint, sample: String): Float {
+        val bounds = Rect()
+        paint.getTextBounds(sample, 0, sample.length, bounds)
+        return bounds.height() / 2f - bounds.bottom
     }
 
     private fun drawTwoLineTeamName(
